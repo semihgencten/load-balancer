@@ -1,0 +1,2 @@
+public class HttpLoadBalancerTest {
+}

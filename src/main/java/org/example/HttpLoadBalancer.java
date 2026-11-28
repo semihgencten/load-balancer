@@ -1,0 +1,110 @@
+package org.example;
+
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class HttpLoadBalancer {
+    // List of backend servers urls to which the load balancer will forward requests
+    private List<String> backendServers;
+    // client to send requests to backend servers
+    private HttpClient httpClient;
+
+    private AtomicInteger counter = new AtomicInteger(0);
+
+
+    public HttpLoadBalancer(List<String> backendServers) {
+        this.backendServers = backendServers;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(java.time.Duration.ofSeconds(2))
+                .executor(Executors.newVirtualThreadPerTaskExecutor())
+                .build();
+    }
+    /**
+     * Function to start the load balancer and listen for incoming requests.
+     */
+    public void start(int port) throws IOException {
+        HttpServer httpServer = HttpServer.create(new InetSocketAddress(port), 0);
+        httpServer.createContext("/", this::handle);
+        httpServer.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+        httpServer.start();
+        System.out.println("Load balancer started on port " + port);
+    }
+
+    public void handle(HttpExchange httpExchange) throws IOException {
+        // selects which backend server to forward the request to
+        String targetBaseUrl = selectBackendServer();
+        // constructs the full URL to which the request will be forwarded
+        String pathAndQuery = httpExchange.getRequestURI().getRawPath()
+                + (httpExchange.getRequestURI().getRawQuery() != null
+                ? "?" + httpExchange.getRequestURI().getRawQuery()
+                : "");
+
+        URI targetUri = URI.create(targetBaseUrl + pathAndQuery);
+        // create the request to be forwarded to the backend server
+        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
+                .uri(targetUri)
+                .timeout(java.time.Duration.ofSeconds(10));
+
+        byte[] requestBody = httpExchange.getRequestBody().readAllBytes();
+
+        String method = httpExchange.getRequestMethod();
+        if (method.equalsIgnoreCase("POST") || method.equalsIgnoreCase("PUT") || method.equalsIgnoreCase("PATCH")) {
+            requestBuilder.method(method, HttpRequest.BodyPublishers.ofByteArray(requestBody));
+        } else {
+            requestBuilder.method(method, HttpRequest.BodyPublishers.noBody());
+        }
+
+        try {
+            // send the request to the selected backend server and get the response
+            HttpResponse<byte[]> upStreamResponse = httpClient.send(
+                    requestBuilder.build(),
+                    HttpResponse.BodyHandlers.ofByteArray()
+            );
+            byte[] responseBody = upStreamResponse.body();
+            httpExchange.sendResponseHeaders(upStreamResponse.statusCode(), responseBody.length);
+            try (OutputStream outputStream = httpExchange.getResponseBody()) {
+                outputStream.write(responseBody);
+            }
+
+        } catch (Exception e) {
+            byte[] err = ("Upstream error: " + e.getMessage()).getBytes(StandardCharsets.UTF_8);
+            httpExchange.sendResponseHeaders(502, err.length);
+            try (OutputStream os = httpExchange.getResponseBody()) {
+                os.write(err);
+            }
+            throw new RuntimeException(e);
+        } finally {
+            httpExchange.close();
+        }
+
+    }
+
+    private String selectBackendServer() {
+        int index = Math.floorMod(counter.getAndIncrement(), backendServers.size());
+        return backendServers.get(index);
+    }
+
+
+    static void main() throws IOException {
+        List<String> backendServers = List.of(
+                "http://localhost:8081",
+                "http://localhost:8082",
+                "http://localhost:8083"
+        );
+        new HttpLoadBalancer(backendServers).start(8080);
+
+    }
+}
