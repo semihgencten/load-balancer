@@ -1,6 +1,7 @@
 package org.example;
 
 
+import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -13,6 +14,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -73,6 +75,8 @@ public class HttpLoadBalancer {
                     requestBuilder.build(),
                     HttpResponse.BodyHandlers.ofByteArray()
             );
+            copyResponseHeaders(upStreamResponse, httpExchange);
+
             byte[] responseBody = upStreamResponse.body();
             httpExchange.sendResponseHeaders(upStreamResponse.statusCode(), responseBody.length);
             try (OutputStream outputStream = httpExchange.getResponseBody()) {
@@ -90,6 +94,20 @@ public class HttpLoadBalancer {
             httpExchange.close();
         }
 
+    }
+
+    private static final Set<String> HOP_BY_HOP_HEADERS = Set.of(
+            "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+            "te", "trailer", "transfer-encoding", "upgrade", "content-length"
+    );
+
+    private void copyResponseHeaders(HttpResponse<?> upstreamResp, HttpExchange exchange) {
+        Headers downstreamHeaders = exchange.getResponseHeaders();
+        upstreamResp.headers().map().forEach((name, values) -> {
+            if (!HOP_BY_HOP_HEADERS.contains(name.toLowerCase())) {
+                downstreamHeaders.put(name, values);
+            }
+        });
     }
 
     private String selectBackendServer() {
