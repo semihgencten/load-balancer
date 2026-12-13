@@ -6,6 +6,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
+import java.net.http.HttpRequest.Builder;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -60,6 +61,7 @@ public final class TestUtils {
             }
             return servers;
         } catch (IOException e) {
+            stopServers(servers);
             throw new RuntimeException("Failed to start fake servers", e);
         }
     }
@@ -75,21 +77,43 @@ public final class TestUtils {
         }
     }
 
-    public static HttpResponse<String> sendRequestToLoadBalancer(int port, String path) {
+    public static HttpResponse<String> sendRequestToLoadBalancer(int port, String path) throws IOException, InterruptedException {
         HttpClient client = HttpClient.newHttpClient();
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + port + path))
                 .build();
-        try {
-            return client.send(request, HttpResponse.BodyHandlers.ofString());
-        } catch (IOException | InterruptedException e) {
-            e.printStackTrace();
-            return null; 
-        }
+        
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
-    public static com.sun.net.httpserver.HttpServer createFakeServer(int port, String responseBody) {
-        // Implement logic to create a fake server that responds with the specified response body
-        return null; // Placeholder return statement
+    public static HttpResponse<String> sendRequestToLoadBalancer(int port, String path, String body) throws IOException, InterruptedException {
+        HttpClient client = HttpClient.newHttpClient();
+        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
+                .uri(URI.create("http://localhost:" + port + path));
+                
+        if (body != null) {
+            ((Builder) requestBuilder).POST(HttpRequest.BodyPublishers.ofString(body));
+        } else {
+            ((Builder) requestBuilder).GET();
+        }
+        HttpRequest request = requestBuilder.build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+        public static HttpResponse<String> sendRequestToLoadBalancer(int port, String path, String body, String customHeader) throws IOException, InterruptedException {
+        HttpClient client = HttpClient.newHttpClient();
+        HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
+                .uri(URI.create("http://localhost:" + port + path));
+                
+        if (body != null) {
+            ((Builder) requestBuilder).POST(HttpRequest.BodyPublishers.ofString(body));
+        } else {
+            ((Builder) requestBuilder).GET();
+        }
+        if (customHeader != null) {
+            requestBuilder.header("X-Custom-Header", customHeader);
+        }
+        HttpRequest request = requestBuilder.build();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 }

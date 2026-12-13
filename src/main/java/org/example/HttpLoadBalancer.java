@@ -62,6 +62,7 @@ public class HttpLoadBalancer {
                 .uri(targetUri)
                 .timeout(java.time.Duration.ofSeconds(10));
 
+        copyRequestHeaders(httpExchange, requestBuilder);
         byte[] requestBody = httpExchange.getRequestBody().readAllBytes();
 
         String method = httpExchange.getRequestMethod();
@@ -130,6 +131,21 @@ public class HttpLoadBalancer {
         throw new IllegalStateException("HTTP server is not started yet.");
     }
 
+    private static final Set<String> RESTRICTED_REQUEST_HEADERS = Set.of(
+            "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+            "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade",
+            "content-length", "expect"
+    );
+
+    private void copyRequestHeaders(HttpExchange exchange, HttpRequest.Builder requestBuilder) {
+        exchange.getRequestHeaders().forEach((name, values) -> {
+            if (!RESTRICTED_REQUEST_HEADERS.contains(name.toLowerCase())) {
+                for (String value : values) {
+                    requestBuilder.header(name, value);
+                }
+            }
+        });
+    }
 
     static void main() throws IOException {
         List<String> backendServers = List.of(
