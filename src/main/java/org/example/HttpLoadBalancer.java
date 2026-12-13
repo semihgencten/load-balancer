@@ -1,10 +1,6 @@
 package org.example;
 
 
-import com.sun.net.httpserver.Headers;
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
-
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -18,11 +14,17 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import com.sun.net.httpserver.Headers;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
 public class HttpLoadBalancer {
     // List of backend servers urls to which the load balancer will forward requests
-    private List<String> backendServers;
+    private final List<String> backendServers;
     // client to send requests to backend servers
-    private HttpClient httpClient;
+    private final HttpClient httpClient;
+
+    private HttpServer httpServer;
 
     private AtomicInteger counter = new AtomicInteger(0);
 
@@ -38,11 +40,11 @@ public class HttpLoadBalancer {
      * Function to start the load balancer and listen for incoming requests.
      */
     public void start(int port) throws IOException {
-        HttpServer httpServer = HttpServer.create(new InetSocketAddress(port), 0);
+        this.httpServer = HttpServer.create(new InetSocketAddress(port), 0);
         httpServer.createContext("/", this::handle);
         httpServer.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         httpServer.start();
-        System.out.println("Load balancer started on port " + port);
+        System.out.println("Load balancer started on port " + getPort());
     }
 
     public void handle(HttpExchange httpExchange) throws IOException {
@@ -113,6 +115,19 @@ public class HttpLoadBalancer {
     private String selectBackendServer() {
         int index = Math.floorMod(counter.getAndIncrement(), backendServers.size());
         return backendServers.get(index);
+    }
+
+    public void stopHttpServer() {
+        if (httpServer != null) {
+            httpServer.stop(0);
+        }
+    }
+
+    int getPort() {
+        if (httpServer != null) {
+            return httpServer.getAddress().getPort();
+        }
+        throw new IllegalStateException("HTTP server is not started yet.");
     }
 
 
