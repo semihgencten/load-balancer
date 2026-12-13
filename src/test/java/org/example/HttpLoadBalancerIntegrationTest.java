@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.example.strategy.RoundRobinStrategy;
 import org.junit.jupiter.api.AfterEach;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -20,7 +21,7 @@ public class HttpLoadBalancerIntegrationTest {
     private void startWithBackends(List<TestUtils.FakeServer> servers) throws IOException {
         this.backends = servers;
         List<String> urls = servers.stream().map(TestUtils.FakeServer::baseUrl).toList();
-        this.loadBalancer = new HttpLoadBalancer(urls);
+        this.loadBalancer = new HttpLoadBalancer(urls, new RoundRobinStrategy());
         this.loadBalancer.start(0);
     }
 

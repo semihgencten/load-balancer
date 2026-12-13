@@ -10,9 +10,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicInteger;
+
+import org.example.strategy.LoadBalancingStrategy;
 
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
@@ -26,15 +28,16 @@ public class HttpLoadBalancer {
 
     private HttpServer httpServer;
 
-    private AtomicInteger counter = new AtomicInteger(0);
+    private final LoadBalancingStrategy loadBalancingStrategy;;
 
 
-    public HttpLoadBalancer(List<String> backendServers) {
+    public HttpLoadBalancer(List<String> backendServers, LoadBalancingStrategy loadBalancingStrategy) {
         this.backendServers = backendServers;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(java.time.Duration.ofSeconds(2))
                 .executor(Executors.newVirtualThreadPerTaskExecutor())
                 .build();
+        this.loadBalancingStrategy = Objects.requireNonNull(loadBalancingStrategy, "Load balancing strategy cannot be null");
     }
     /**
      * Function to start the load balancer and listen for incoming requests.
@@ -49,7 +52,7 @@ public class HttpLoadBalancer {
 
     public void handle(HttpExchange httpExchange) throws IOException {
         // selects which backend server to forward the request to
-        String targetBaseUrl = selectBackendServer();
+        String targetBaseUrl = loadBalancingStrategy.selectBackendServer(backendServers);
         // constructs the full URL to which the request will be forwarded
         String pathAndQuery = httpExchange.getRequestURI().getRawPath()
                 + (httpExchange.getRequestURI().getRawQuery() != null
@@ -113,11 +116,6 @@ public class HttpLoadBalancer {
         });
     }
 
-    private String selectBackendServer() {
-        int index = Math.floorMod(counter.getAndIncrement(), backendServers.size());
-        return backendServers.get(index);
-    }
-
     public void stopHttpServer() {
         if (httpServer != null) {
             httpServer.stop(0);
@@ -147,13 +145,4 @@ public class HttpLoadBalancer {
         });
     }
 
-    static void main() throws IOException {
-        List<String> backendServers = List.of(
-                "http://localhost:8081",
-                "http://localhost:8082",
-                "http://localhost:8083"
-        );
-        new HttpLoadBalancer(backendServers).start(8080);
-
-    }
 }
