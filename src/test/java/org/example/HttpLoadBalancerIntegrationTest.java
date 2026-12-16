@@ -6,8 +6,12 @@ import java.net.URI;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Set;
+import java.util.HashSet;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.example.strategy.LoadBalancingStrategy;
+import org.example.strategy.RandomStrategy;
 import org.example.strategy.RoundRobinStrategy;
 import org.junit.jupiter.api.AfterEach;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -19,9 +23,13 @@ public class HttpLoadBalancerIntegrationTest {
     HttpLoadBalancer loadBalancer;
 
     private void startWithBackends(List<TestUtils.FakeServer> servers) throws IOException {
+        startWithBackends(servers, new RoundRobinStrategy());
+    }
+
+    private void startWithBackends(List<TestUtils.FakeServer> servers, LoadBalancingStrategy strategy) throws IOException {
         this.backends = servers;
         List<String> urls = servers.stream().map(TestUtils.FakeServer::baseUrl).toList();
-        this.loadBalancer = new HttpLoadBalancer(urls, new RoundRobinStrategy());
+        this.loadBalancer = new HttpLoadBalancer(urls, strategy);
         this.loadBalancer.start(0);
     }
 
@@ -150,5 +158,24 @@ public class HttpLoadBalancerIntegrationTest {
         // Assert
         assertEquals(502, response.statusCode());
         assertTrue(response.body().startsWith("Upstream error:"));
+    }
+
+    @Test
+    void forwardsRequestsUsingRandomStrategy() throws Exception {
+        // Arrange
+        startWithBackends(TestUtils.startFakeServers(2), new RandomStrategy());
+        Set<String> validBodies = Set.of("Server 1", "Server 2");
+        Set<String> observedBodies = new HashSet<>();
+
+        // Act
+        for (int i = 0; i < 30; i++) {
+            HttpResponse<String> response = TestUtils.sendRequestToLoadBalancer(loadBalancer.getPort(), "/test");
+            assertEquals(200, response.statusCode());
+            assertTrue(validBodies.contains(response.body()), "Unexpected response body: " + response.body());
+            observedBodies.add(response.body());
+        }
+
+        // Assert
+        assertEquals(validBodies, observedBodies);
     }
 }

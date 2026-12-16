@@ -7,7 +7,7 @@ public class RoundRobinStrategy implements LoadBalancingStrategy {
     private AtomicInteger counter = new AtomicInteger(0);
 
     @Override
-    public synchronized String selectBackendServer(List<String> backendServers) {
+    public String selectBackendServer(List<String> backendServers) {
         int index = Math.floorMod(counter.getAndIncrement(), backendServers.size());
         return backendServers.get(index);
     }
