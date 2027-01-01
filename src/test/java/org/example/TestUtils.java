@@ -100,7 +100,7 @@ public final class TestUtils {
         return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 
-        public static HttpResponse<String> sendRequestToLoadBalancer(int port, String path, String body, String customHeader) throws IOException, InterruptedException {
+    public static HttpResponse<String> sendRequestToLoadBalancer(int port, String path, String body, String customHeader) throws IOException, InterruptedException {
         HttpClient client = HttpClient.newHttpClient();
         HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + port + path));

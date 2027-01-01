@@ -3,11 +3,15 @@ package org.example;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.HashSet;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.example.strategy.LoadBalancingStrategy;
@@ -15,6 +19,7 @@ import org.example.strategy.RandomStrategy;
 import org.example.strategy.RoundRobinStrategy;
 import org.junit.jupiter.api.AfterEach;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
@@ -58,6 +63,50 @@ public class HttpLoadBalancerIntegrationTest {
         assertEquals(200, response1.statusCode());
         assertEquals(200, response2.statusCode());
         assertEquals(200, response3.statusCode());
+    }
+
+
+    @Test
+    void forwardsSecondRequestWhileFirstBackendIsBlocked() throws Exception {
+        var firstArrived = new CountDownLatch(1);
+        var releaseFirst = new CountDownLatch(1);
+        var first = TestUtils.startFakeServer(exchange -> {
+            try (exchange) {
+                firstArrived.countDown();
+                try {
+                    if (!releaseFirst.await(5, TimeUnit.SECONDS)) {
+                        exchange.sendResponseHeaders(504, -1);
+                        return;
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(e);
+                }
+                exchange.sendResponseHeaders(200, 1);
+                exchange.getResponseBody().write('A');
+            }
+        });
+        backends = List.of(first);
+        startWithBackends(List.of(first, TestUtils.startFakeServer(200, "B")));
+
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + loadBalancer.getPort() + "/"))
+                .build();
+        try (var client = HttpClient.newHttpClient()) {
+            var pending = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+            try {
+                assertTrue(firstArrived.await(2, TimeUnit.SECONDS), "First request did not reach A");
+                var second = client.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+                        .get(2, TimeUnit.SECONDS);
+                assertEquals(200, second.statusCode());
+                assertEquals("B", second.body());
+                assertFalse(pending.isDone(), "A should still be waiting");
+            } finally {
+                releaseFirst.countDown();
+            }
+            var response = pending.get(2, TimeUnit.SECONDS);
+            assertEquals(200, response.statusCode());
+            assertEquals("A", response.body());
+        }
     }
 
     @Test

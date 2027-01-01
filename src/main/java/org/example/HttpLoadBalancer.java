@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import org.example.strategy.LoadBalancingStrategy;
@@ -25,27 +26,35 @@ public class HttpLoadBalancer {
     private final List<String> backendServers;
     // client to send requests to backend servers
     private final HttpClient httpClient;
+    private final ExecutorService clientExecutor;
+    private final ExecutorService serverExecutor;
 
     private HttpServer httpServer;
 
-    private final LoadBalancingStrategy loadBalancingStrategy;;
+    private final LoadBalancingStrategy loadBalancingStrategy;
 
 
     public HttpLoadBalancer(List<String> backendServers, LoadBalancingStrategy loadBalancingStrategy) {
         this.backendServers = backendServers;
+        this.loadBalancingStrategy = Objects.requireNonNull(loadBalancingStrategy, "Load balancing strategy cannot be null");
+        this.clientExecutor = Executors.newVirtualThreadPerTaskExecutor();
+        this.serverExecutor = Executors.newVirtualThreadPerTaskExecutor();
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(java.time.Duration.ofSeconds(2))
-                .executor(Executors.newVirtualThreadPerTaskExecutor())
+                .executor(clientExecutor)
                 .build();
-        this.loadBalancingStrategy = Objects.requireNonNull(loadBalancingStrategy, "Load balancing strategy cannot be null");
     }
     /**
      * Function to start the load balancer and listen for incoming requests.
      */
     public void start(int port) throws IOException {
-        this.httpServer = HttpServer.create(new InetSocketAddress(port), 0);
+        start(new InetSocketAddress(port));
+    }
+
+    void start(InetSocketAddress address) throws IOException {
+        this.httpServer = HttpServer.create(address, 0);
         httpServer.createContext("/", this::handle);
-        httpServer.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
+        httpServer.setExecutor(serverExecutor);
         httpServer.start();
         System.out.println("Load balancer started on port " + getPort());
     }
@@ -117,8 +126,11 @@ public class HttpLoadBalancer {
     }
 
     public void stopHttpServer() {
-        if (httpServer != null) {
-            httpServer.stop(0);
+        // Close in reverse order so handlers can finish using the client.
+        try (clientExecutor; httpClient; serverExecutor) {
+            if (httpServer != null) {
+                httpServer.stop(0);
+            }
         }
     }
 
