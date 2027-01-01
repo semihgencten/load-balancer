@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Load balancer</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Load balancer</h1>
+      <span id="status" role="status">Connecting…</span>
+    </header>
+    <section class="flow" aria-label="Request path">
+      <div>
+        <h2>Client <small id="pending"></small></h2>
+        <div class="controls">
+          <button data-action="start" class="primary">Start</button>
+          <button data-action="pause">Pause</button>
+          <button data-action="send">Send one</button>
+          <label>Rate <input id="rate" type="number" min="1" max="100" value="10"> req/s</label>
+        </div>
+      </div>
+      <span class="arrow" aria-hidden="true">→</span>
+      <div>
+        <h2>Proxy <small id="port"></small></h2>
+        <label>Strategy
+          <select id="strategy">
+            <option value="round-robin">Round Robin</option>
+            <option value="random">Random</option>
+          </select>
+        </label>
+      </div>
+      <span class="arrow" aria-hidden="true">→</span>
+      <div>
+        <h2>Backends <small id="total"></small></h2>
+        <button data-action="reset" title="Pause, wait for outstanding requests, then clear metrics">Reset metrics</button>
+      </div>
+    </section>
+    <p id="message" role="alert" hidden></p>
+    <div class="heading">
+      <h2>Request distribution</h2>
+      <small>Throughput and latency · last 10 seconds</small>
+    </div>
+    <section id="backends" aria-label="Backend metrics"></section>
+    <template id="backend">
+      <article>
+        <h2><span class="name"></span> <small class="address"></small> <span class="online"></span></h2>
+        <div class="distribution">
+          <strong class="share"></strong>
+          <span class="selections"></span>
+        </div>
+        <div class="track"><div class="bar"></div></div>
+        <dl>
+          <dt>Active</dt><dd class="active"></dd>
+          <dt>Responses</dt><dd class="responses"></dd>
+          <dt>Throughput</dt><dd class="throughput"></dd>
+          <dt>Latency p50</dt><dd class="p50"></dd>
+          <dt>Latency p95</dt><dd class="p95"></dd>
+          <dt>Latency p99</dt><dd class="p99"></dd>
+          <dt>HTTP errors</dt><dd class="errors"></dd>
+          <dt>Upstream failures</dt><dd class="failures"></dd>
+        </dl>
+        <div class="controls">
+          <label>Delay <input type="number" min="0" max="5000"> ms</label>
+          <button class="toggle"></button>
+        </div>
+      </article>
+    </template>
+  </main>
+</body>
+</html>

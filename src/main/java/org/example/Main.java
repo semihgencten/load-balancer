@@ -25,6 +25,14 @@ public class Main {
                 traffic.verifyRoundRobin();
                 System.out.println("Concurrent requests");
                 traffic.runConcurrent(30, Duration.ofMillis(100), 10);
+                System.out.println("Backend metrics (sequential and concurrent requests)");
+                balancer.metricsSnapshot().forEach((url, stats) ->
+                        System.out.printf("%s selections=%d active=%d responses=%d failures=%d success=%.1f%% "
+                                        + "last 10s=%.1f responses/s p50=%.1f ms p95=%.1f ms p99=%.1f ms%n",
+                                url, stats.selections(), stats.active(), stats.completedResponses(),
+                                stats.upstreamFailures(), stats.successRate() * 100, stats.responsesPerSecond(),
+                                stats.p50().toNanos() / 1_000_000.0, stats.p95().toNanos() / 1_000_000.0,
+                                stats.p99().toNanos() / 1_000_000.0));
             } finally {
                 balancer.stopHttpServer();
             }

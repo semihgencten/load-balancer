@@ -2,14 +2,15 @@ package org.example;
 
 
 import java.io.IOException;
-import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -24,6 +25,7 @@ import com.sun.net.httpserver.HttpServer;
 public class HttpLoadBalancer {
     // List of backend servers urls to which the load balancer will forward requests
     private final List<String> backendServers;
+    private volatile Map<String, BackendMetrics> metrics;
     // client to send requests to backend servers
     private final HttpClient httpClient;
     private final ExecutorService clientExecutor;
@@ -31,11 +33,12 @@ public class HttpLoadBalancer {
 
     private HttpServer httpServer;
 
-    private final LoadBalancingStrategy loadBalancingStrategy;
+    private volatile LoadBalancingStrategy loadBalancingStrategy;
 
 
     public HttpLoadBalancer(List<String> backendServers, LoadBalancingStrategy loadBalancingStrategy) {
-        this.backendServers = backendServers;
+        this.backendServers = List.copyOf(backendServers);
+        resetMetrics();
         this.loadBalancingStrategy = Objects.requireNonNull(loadBalancingStrategy, "Load balancing strategy cannot be null");
         this.clientExecutor = Executors.newVirtualThreadPerTaskExecutor();
         this.serverExecutor = Executors.newVirtualThreadPerTaskExecutor();
@@ -59,9 +62,51 @@ public class HttpLoadBalancer {
         System.out.println("Load balancer started on port " + getPort());
     }
 
+    void setStrategy(LoadBalancingStrategy strategy) {
+        loadBalancingStrategy = Objects.requireNonNull(strategy);
+    }
+
+    void resetMetrics() {
+        var fresh = new HashMap<String, BackendMetrics>();
+        for (String url : backendServers) {
+            fresh.put(url, new BackendMetrics());
+        }
+        metrics = Map.copyOf(fresh);
+    }
+
+    public Map<String, BackendMetrics.Snapshot> metricsSnapshot() {
+        Map<String, BackendMetrics.Snapshot> snapshots = new HashMap<>();
+        metrics.forEach((url, collector) -> snapshots.put(url, collector.snapshot()));
+        return Map.copyOf(snapshots);
+    }
+
     public void handle(HttpExchange httpExchange) throws IOException {
-        // selects which backend server to forward the request to
-        String targetBaseUrl = loadBalancingStrategy.selectBackendServer(backendServers);
+        try (httpExchange) {
+            String targetBaseUrl = loadBalancingStrategy.selectBackendServer(backendServers);
+            BackendMetrics collector = metrics.get(targetBaseUrl);
+            collector.selected();
+            HttpRequest request = buildRequest(httpExchange, targetBaseUrl);
+            HttpResponse<byte[]> response;
+            try {
+                response = sendUpstream(request, collector);
+            } catch (IOException | InterruptedException e) {
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+                byte[] error = ("Upstream error: " + e.getMessage()).getBytes(StandardCharsets.UTF_8);
+                httpExchange.sendResponseHeaders(502, error.length);
+                httpExchange.getResponseBody().write(error);
+                return;
+            }
+
+            copyResponseHeaders(response, httpExchange);
+            byte[] body = response.body();
+            httpExchange.sendResponseHeaders(response.statusCode(), body.length);
+            httpExchange.getResponseBody().write(body);
+        }
+    }
+
+    private HttpRequest buildRequest(HttpExchange httpExchange, String targetBaseUrl) throws IOException {
         // constructs the full URL to which the request will be forwarded
         String pathAndQuery = httpExchange.getRequestURI().getRawPath()
                 + (httpExchange.getRequestURI().getRawQuery() != null
@@ -84,31 +129,20 @@ public class HttpLoadBalancer {
             requestBuilder.method(method, HttpRequest.BodyPublishers.noBody());
         }
 
+        return requestBuilder.build();
+    }
+
+    private HttpResponse<byte[]> sendUpstream(HttpRequest request, BackendMetrics collector)
+            throws IOException, InterruptedException {
+        long startedAt = collector.start();
+        Integer statusCode = null;
         try {
-            // send the request to the selected backend server and get the response
-            HttpResponse<byte[]> upStreamResponse = httpClient.send(
-                    requestBuilder.build(),
-                    HttpResponse.BodyHandlers.ofByteArray()
-            );
-            copyResponseHeaders(upStreamResponse, httpExchange);
-
-            byte[] responseBody = upStreamResponse.body();
-            httpExchange.sendResponseHeaders(upStreamResponse.statusCode(), responseBody.length);
-            try (OutputStream outputStream = httpExchange.getResponseBody()) {
-                outputStream.write(responseBody);
-            }
-
-        } catch (Exception e) {
-            byte[] err = ("Upstream error: " + e.getMessage()).getBytes(StandardCharsets.UTF_8);
-            httpExchange.sendResponseHeaders(502, err.length);
-            try (OutputStream os = httpExchange.getResponseBody()) {
-                os.write(err);
-            }
-            throw new RuntimeException(e);
+            var response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            statusCode = response.statusCode();
+            return response;
         } finally {
-            httpExchange.close();
+            collector.finish(startedAt, statusCode);
         }
-
     }
 
     private static final Set<String> HOP_BY_HOP_HEADERS = Set.of(

@@ -57,22 +57,32 @@ The initial review found 16 passing tests. Recheck the baseline when resuming af
 
 ### Milestone 3 — Collect thread-safe metrics
 
-- [ ] Track selections, active requests, completed responses, upstream failures and elapsed time per backend.
-- [ ] Define when a request becomes active and when it stops being active. Release the count on every exit path, including exceptions.
-- [ ] Distinguish a backend returning HTTP 500 from a failed connection. Decide how each contributes to the displayed success rate.
-- [ ] Calculate throughput over a time window. Add p50, p95 and p99 latency after the basic counters work.
-- [ ] Test successful requests, failed requests and concurrent increments. Hold a request open to verify the active count rises and returns to zero.
+- [x] Track selections, active requests, completed responses, upstream failures and elapsed time per backend.
+- [x] Define when a request becomes active and when it stops being active. Release the count on every exit path, including exceptions.
+- [x] Distinguish a backend returning HTTP 500 from a failed connection. Decide how each contributes to the displayed success rate.
+- [x] Calculate throughput over a time window. Add p50, p95 and p99 latency after the basic counters work.
+- [x] Test successful requests, failed requests and concurrent increments. Hold a request open to verify the active count rises and returns to zero.
+
+The balancer counts a selection when the strategy chooses a URL. The request becomes active just before `HttpClient.send()` and finishes when the response body arrives or the call throws. Total elapsed time includes both outcomes.
+
+Success rate divides lifetime HTTP 2xx responses by all completed responses plus upstream failures. HTTP 500 counts as a completed response. A failed connection counts as an upstream failure and the proxy returns HTTP 502. Both lower the success rate.
+
+Throughput divides the number of responses completed in the last 10 seconds by 10. The p50, p95 and p99 use the same responses and the nearest-rank method. An empty window reports zero throughput and zero latency.
 
 Start with one metrics collector. When several consumers need the same events, explore the Observer pattern with RequestReceived, BackendSelected, RequestCompleted and RequestFailed. Keep rendering outside the routing strategies.
 
 ### Milestone 4 — Build a small dashboard
 
-- [ ] Serve a local monitoring API and dashboard on a separate port such as 9090 so polling stays out of the measured traffic.
-- [ ] Begin with HTML, CSS, vanilla JavaScript and periodic HTTP polling.
-- [ ] Show the client, balancer and backends. Display distribution bars, active counts, latency, throughput and errors.
-- [ ] Add controls for one request, start, pause, traffic rate, backend delay and strategy selection. Define what happens to outstanding requests on reset.
-- [ ] Add backend stop and restart controls for Phase 3.
+- [x] Serve a local monitoring API and dashboard on a separate port such as 9090 so polling stays out of the measured traffic.
+- [x] Begin with HTML, CSS, vanilla JavaScript and periodic HTTP polling.
+- [x] Show the client, balancer and backends. Display distribution bars, active counts, latency, throughput and errors.
+- [x] Add controls for one request, start, pause, traffic rate, backend delay and strategy selection. Define what happens to outstanding requests on reset.
+- [x] Add backend stop and restart controls for Phase 3.
 - [ ] Optionally stream individual events with Server-Sent Events and animate real request paths using SVG. Use request IDs to match starts and completions.
+
+Run `bash gradlew classes` followed by `java -cp build/classes/java/main:build/resources/main org.example.Dashboard` and open [the dashboard](http://localhost:9090). Press Ctrl+C to shut down the servers. The page polls `/api/state` every 500 ms. The client sends requests through port 8080 at a target rate of 1–100 requests per second with up to 100 outstanding.
+
+Pause stops new scheduled requests. Reset pauses and waits for the dashboard client's outstanding requests to finish before replacing the metrics collectors. It preserves the settings and backend states. A stopped backend remains in the rotation until Phase 3 adds health checks.
 
 **Experiment** — Run 1,000 requests against identical servers with each strategy. Compare counts. Then slow C to 1,000 ms and repeat under sustained concurrent traffic. Compare active counts while traffic is running and totals after it drains.
 
@@ -172,6 +182,34 @@ HTTP clients can reuse connections. Count active HTTP requests explicitly and ex
 - **Explanation** — The sequential client waits for each response before sending the next request. With concurrent traffic, the proxy can forward more requests while C is busy. Round Robin chooses a backend when the proxy handles a request. Completion time depends on how long that backend takes to respond.
 - **Tests run and outcome** — `bash gradlew test` passed all 18 tests. The new integration test held A open with a latch and verified that B returned HTTP 200 before A was released.
 - **Next task or open question** — Phase 2, milestone 3. Track selections and active requests per backend. How many requests are active on C when A finishes its next request?
+
+### Session — 2027-01-01
+
+- **Phase and task** — Phase 2, milestone 3. Measure each backend's workload and response time.
+- **Prediction** — Each backend will complete 12 requests. C will have the highest median latency.
+- **Setup** — Run `bash gradlew test` and `java -cp build/classes/java/main org.example.Main`. Round Robin sends six sequential requests followed by 30 at 10 requests per second with at most 10 outstanding. A, B and C delay responses by 50, 200 and 1,000 ms.
+- **Observed results** — Each backend received 12 selections and completed 12 responses with zero failures and zero active requests at shutdown. Each averaged 1.2 responses per second over the last 10 seconds. Median latencies were 57.7 ms on A, 208.1 ms on B and 1,006.3 ms on C.
+- **Explanation** — Round Robin distributes selections evenly. C takes longer to finish each request, so more requests can overlap there.
+- **Tests run and outcome** — All 21 tests passed. The collector counted 2,000 concurrent updates and expired samples at the 10-second boundary. Integration tests verified HTTP 500 versus connection failure and observed A's active count fall from one to zero after release.
+- **Next task or open question** — Phase 2, milestone 4. Expose the snapshots on a separate monitoring port and display the active counts during traffic.
+
+### Session — 2027-01-01
+
+- **Phase and task** — Phase 2, milestone 4. Compare the dashboard metrics with actual backend responses.
+- **Prediction** — Round Robin will distribute selections evenly. Slowing C will increase its active count.
+- **Setup** — Start the dashboard and keep its client paused. Set all delays to 50 ms. For each strategy, reset metrics and send 1,000 GET requests to `http://localhost:8080/` at 100 requests per second with up to 100 concurrent clients. Sample `http://localhost:9090/api/state` every 25 submissions after the first 100. Repeat with C at 1,000 ms.
+- **Observed results** — Each row reports A, B and C in order. All response bodies matched the dashboard totals and all active counts returned to zero.
+
+| Strategy | C delay | Responses | Peak sampled active |
+| --- | ---: | --- | --- |
+| Round Robin | 50 ms | 334, 333, 333 | 2, 2, 2 |
+| Round Robin | 1,000 ms | 334, 333, 333 | 2, 2, 34 |
+| Random | 50 ms | 320, 340, 340 | 4, 4, 4 |
+| Random | 1,000 ms | 325, 316, 359 | 4, 5, 49 |
+
+- **Explanation** — Round Robin assigns about 33 requests per second to each backend. At 1,000 ms per response, C has roughly 33 requests in progress at once. At 50 ms, A and B each average fewer than two.
+- **Tests run and outcome** — All 23 tests passed. WebKit verified the controls, polling and mobile layout. The integration tests covered reset during an active request and stop and restart on the same port.
+- **Next task or open question** — Phase 3, milestone 5. Model backend availability and route only to eligible servers.
 
 Copy this template after each session. Include enough detail to reproduce the experiment.
 

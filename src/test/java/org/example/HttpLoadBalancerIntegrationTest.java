@@ -100,12 +100,20 @@ public class HttpLoadBalancerIntegrationTest {
                 assertEquals(200, second.statusCode());
                 assertEquals("B", second.body());
                 assertFalse(pending.isDone(), "A should still be waiting");
+                var stats = loadBalancer.metricsSnapshot();
+                assertEquals(1, stats.get(first.baseUrl()).active());
+                assertEquals(0, stats.get(first.baseUrl()).completedResponses());
+                assertEquals(0, stats.get(backends.get(1).baseUrl()).active());
+                assertEquals(1, stats.get(backends.get(1).baseUrl()).completedResponses());
             } finally {
                 releaseFirst.countDown();
             }
             var response = pending.get(2, TimeUnit.SECONDS);
             assertEquals(200, response.statusCode());
             assertEquals("A", response.body());
+            var finished = loadBalancer.metricsSnapshot().get(first.baseUrl());
+            assertEquals(0, finished.active());
+            assertEquals(1, finished.completedResponses());
         }
     }
 
@@ -193,6 +201,35 @@ public class HttpLoadBalancerIntegrationTest {
         assertEquals("ok", response.body());
         assertEquals(200, response.statusCode());
         assertEquals("CustomValue", receivedHeader.get());
+    }
+
+    @Test
+    void distinguishesHttpErrorsFromConnectionFailures() throws Exception {
+        var backend = TestUtils.startFakeServer(exchange -> {
+            try (exchange) {
+                int status = exchange.getRequestURI().getPath().equals("/ok") ? 200 : 500;
+                exchange.sendResponseHeaders(status, -1);
+            }
+        });
+        startWithBackends(List.of(backend));
+        int port = loadBalancer.getPort();
+        assertEquals(200, TestUtils.sendRequestToLoadBalancer(port, "/ok").statusCode());
+        assertEquals(500, TestUtils.sendRequestToLoadBalancer(port, "/error").statusCode());
+        var responses = loadBalancer.metricsSnapshot().get(backend.baseUrl());
+        assertEquals(2, responses.completedResponses());
+        assertEquals(0, responses.upstreamFailures());
+        assertEquals(0.5, responses.successRate());
+
+        backend.stop();
+        assertEquals(502, TestUtils.sendRequestToLoadBalancer(port, "/offline").statusCode());
+        var stats = loadBalancer.metricsSnapshot().get(backend.baseUrl());
+        assertEquals(3, stats.selections());
+        assertEquals(0, stats.active());
+        assertEquals(2, stats.completedResponses());
+        assertEquals(1, stats.upstreamFailures());
+        assertEquals(1.0 / 3, stats.successRate());
+        assertEquals(responses.p95(), stats.p95());
+        assertEquals(2, responses.selections());
     }
 
     @Test
